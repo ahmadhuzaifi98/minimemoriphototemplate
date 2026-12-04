@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F6F1EA">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Photo Template">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<title>Photo Template Maker 2 x 3 cm</title>
+<style>
+:root{--bg:#F6F1EA;--fg:#1B1B1F;--card:#FFFFFF;--line:#1B1B1F;--accent:#C93FA8;--on-accent:#FFFFFF;--muted:#5A5A62;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#17171A;--fg:#F6F1EA;--card:#242428;--line:#F6F1EA;--accent:#E56BC4;--on-accent:#17171A;--muted:#A8A8B0;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#17171A;--fg:#F6F1EA;--card:#242428;--line:#F6F1EA;--accent:#E56BC4;--on-accent:#17171A;--muted:#A8A8B0;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.4}
+main{max-width:760px;margin:0 auto;padding:16px}
+h1{font-size:1.5rem;margin:8px 0 4px}
+p.sub{margin:0 0 14px;color:var(--muted)}
+.card{background:var(--card);border:2px solid var(--line);border-radius:12px;padding:12px;margin-bottom:14px}
+canvas{display:block;width:100%;height:auto;background:#fff;border:1px solid #bbb;touch-action:manipulation;cursor:pointer}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
+button{flex:1 1 140px;min-height:48px;font:inherit;font-weight:600;border-radius:10px;border:2px solid var(--line);background:var(--card);color:var(--fg);padding:8px 14px;cursor:pointer}
+button.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+label.opt{display:flex;align-items:center;gap:8px;min-height:40px}
+input[type=checkbox]{width:22px;height:22px}
+#status{min-height:1.4em;margin:8px 0 0;font-weight:600}
+#fallback img{max-width:100%;border:1px solid #bbb;margin-top:10px}
+.note{font-size:.9rem;color:var(--muted)}
+#editor[hidden]{display:none}
+</style>
+</head>
+<body>
+<main>
+<h1>Photo Template Maker</h1>
+<p class="sub">10 slots of 2 × 3 cm on a 15 × 10 cm page. Tap a slot to add a photo. Tap a photo to resize or move it.</p>
+<div class="card">
+<canvas id="cv" width="1772" height="1182" aria-label="Template preview. Tap a slot to choose a photo."></canvas>
+<div class="row">
+<button id="many" class="primary" type="button">Add photos (fill in order)</button>
+<button id="clear" type="button">Clear all</button>
+</div>
+<div id="editor" class="row" hidden>
+<strong id="elabel" style="flex:1 1 100%"></strong>
+<label style="flex:1 1 100%;display:flex;align-items:center;gap:10px">Zoom <input type="range" id="zoom" min="1" max="4" step="0.01" value="1" style="flex:1;height:32px"></label>
+<button id="rep" type="button">Replace photo</button>
+<button id="rem" type="button">Remove</button>
+<button id="done" type="button" class="primary">Done</button>
+</div>
+<div class="row">
+<label class="opt"><input type="checkbox" id="g1" checked> Cut and bleed lines</label>
+<label class="opt"><input type="checkbox" id="g2" checked> Title and 5 cm bar</label>
+</div>
+</div>
+<div class="card">
+<div class="row" style="margin-top:0">
+<button id="sj" class="primary" type="button">Save JPEG</button>
+<button id="sp" class="primary" type="button">Save PDF</button>
+</div>
+<p id="status" role="status"></p>
+<div id="fallback"></div>
+<p class="note">Files are saved at exactly 15 × 10 cm (1772 × 1182 px, 300 dpi). Print at 100% or Actual size, and check that the bar measures 5 cm. Photos always fill each slot, including the 2 mm bleed, so no white edge can show when you resize or move them.</p>
+</div>
+<input type="file" id="fone" accept="image/*" hidden>
+<input type="file" id="fmany" accept="image/*" multiple hidden>
+</main>
+<script>
+(function(){
+var W=1772,H=1182,MM=300/25.4;
+var cv=document.getElementById("cv"),ctx=cv.getContext("2d");
+var statusEl=document.getElementById("status"),fb=document.getElementById("fallback");
+var slots=[],imgs=new Array(10).fill(null),tf=[],cur=0,sel=-1,drag=null,moved=false;
+for(var q=0;q<10;q++)tf.push({z:1,x:0,y:0});
+[14,52].forEach(function(y){for(var i=0;i<5;i++)slots.push({x:10+i*27.5,y:y});});
+function say(t){statusEl.textContent=t;}
+function place(k){
+  var s=slots[k],im=imgs[k],t=tf[k],bw=24*MM,bh=34*MM,sc=Math.max(bw/im.naturalWidth,bh/im.naturalHeight)*t.z,dw=im.naturalWidth*sc,dh=im.naturalHeight*sc,mx=(dw-bw)/2,my=(dh-bh)/2;
+  t.x=Math.max(-mx,Math.min(mx,t.x));t.y=Math.max(-my,Math.min(my,t.y));
+  return {x:(s.x-2)*MM+(bw-dw)/2+t.x,y:(s.y-2)*MM+(bh-dh)/2+t.y,w:dw,h:dh};
+}
+function draw(clean){
+  var g1=document.getElementById("g1").checked,g2=document.getElementById("g2").checked;
+  ctx.fillStyle="#fff";ctx.fillRect(0,0,W,H);
+  slots.forEach(function(s,k){
+    var bx=(s.x-2)*MM,by=(s.y-2)*MM,bw=24*MM,bh=34*MM;
+    var im=imgs[k];
+    if(im){
+      ctx.save();ctx.beginPath();ctx.rect(bx,by,bw,bh);ctx.clip();
+      var p=place(k);
+      ctx.drawImage(im,p.x,p.y,p.w,p.h);
+      ctx.restore();
+    }
+    if(g1){
+      ctx.lineWidth=1.5;ctx.strokeStyle="#999";ctx.setLineDash([6,6]);ctx.strokeRect(bx,by,bw,bh);
+      ctx.setLineDash([]);ctx.lineWidth=2.5;ctx.strokeStyle="#000";ctx.strokeRect(s.x*MM,s.y*MM,20*MM,30*MM);
+    }
+    if(!clean&&sel===k){ctx.lineWidth=8;ctx.strokeStyle="#C93FA8";ctx.setLineDash([]);ctx.strokeRect(bx-5,by-5,bw+10,bh+10);}
+    if(!im){
+      ctx.fillStyle="#888";ctx.font="32px Helvetica,Arial,sans-serif";ctx.textAlign="center";
+      ctx.fillText(String(k+1),(s.x+10)*MM,(s.y+15)*MM+11);
+    }
+  });
+  if(g2){
+    ctx.fillStyle="#555";ctx.font="28px Helvetica,Arial,sans-serif";ctx.textAlign="center";
+    ctx.fillText("Photo Template 2 x 3 cm, 10 slots. Print at 100% on 15 x 10 cm. Dashed line = 2 mm bleed.",W/2,6*MM+9);
+    ctx.strokeStyle="#000";ctx.lineWidth=3;ctx.beginPath();
+    ctx.moveTo(10*MM,92*MM);ctx.lineTo(60*MM,92*MM);
+    ctx.moveTo(10*MM,92*MM-12);ctx.lineTo(10*MM,92*MM+12);
+    ctx.moveTo(60*MM,92*MM-12);ctx.lineTo(60*MM,92*MM+12);ctx.stroke();
+    ctx.fillStyle="#333";ctx.textAlign="left";ctx.fillText("This bar should measure exactly 5 cm.",64*MM,92*MM+9);
+  }
+}
+function load(file){
+  return new Promise(function(res,rej){
+    var im=new Image();im.onload=function(){res(im);};im.onerror=function(){rej(new Error("load"));};
+    im.src=URL.createObjectURL(file);
+  });
+}
+cv.addEventListener("click",function(e){
+  if(moved){moved=false;return;}
+  var r=cv.getBoundingClientRect(),px=(e.clientX-r.left)*W/r.width/MM,py=(e.clientY-r.top)*H/r.height/MM,best=-1,bd=1e9;
+  slots.forEach(function(s,k){var d=Math.hypot(px-(s.x+10),py-(s.y+15));if(d<bd){bd=d;best=k;}});
+  if(bd<=20){if(imgs[best]){if(best!==sel)select(best);}else{cur=best;pick();}}
+});
+function pick(){var f=document.getElementById("fone");f.value="";f.click();}
+function select(k){
+  sel=k;var ed=document.getElementById("editor");ed.hidden=false;
+  document.getElementById("zoom").value=tf[k].z;
+  document.getElementById("elabel").textContent="Editing slot "+(k+1)+". Drag to move. Pinch with two fingers to zoom.";
+  cv.style.touchAction="none";draw();
+}
+function deselect(){sel=-1;document.getElementById("editor").hidden=true;cv.style.touchAction="manipulation";draw();}
+var ptrs={},pinch=null;
+function startGesture(){
+  var ids=Object.keys(ptrs);
+  if(ids.length===1){var p=ptrs[ids[0]];drag={x:p.x,y:p.y,tx:tf[sel].x,ty:tf[sel].y};pinch=null;}
+  else if(ids.length>=2){
+    var a=ptrs[ids[0]],b=ptrs[ids[1]];
+    pinch={d:Math.hypot(a.x-b.x,a.y-b.y)||1,z:tf[sel].z,mx:(a.x+b.x)/2,my:(a.y+b.y)/2,tx:tf[sel].x,ty:tf[sel].y};drag=null;
+  }
+}
+cv.addEventListener("pointerdown",function(e){
+  moved=false;
+  if(sel<0||!imgs[sel])return;
+  if(Object.keys(ptrs).length===0){
+    var r=cv.getBoundingClientRect(),px=(e.clientX-r.left)*W/r.width/MM,py=(e.clientY-r.top)*H/r.height/MM,s=slots[sel];
+    if(px<s.x-2||px>s.x+22||py<s.y-2||py>s.y+32)return;
+  }
+  ptrs[e.pointerId]={x:e.clientX,y:e.clientY};
+  try{cv.setPointerCapture(e.pointerId);}catch(err){}
+  startGesture();
+});
+cv.addEventListener("pointermove",function(e){
+  if(!ptrs[e.pointerId])return;
+  ptrs[e.pointerId]={x:e.clientX,y:e.clientY};
+  var k=W/cv.getBoundingClientRect().width,ids=Object.keys(ptrs);
+  if(pinch&&ids.length>=2){
+    var a=ptrs[ids[0]],b=ptrs[ids[1]],d=Math.hypot(a.x-b.x,a.y-b.y),z=Math.max(1,Math.min(4,pinch.z*d/pinch.d));
+    tf[sel].z=z;tf[sel].x=pinch.tx+((a.x+b.x)/2-pinch.mx)*k;tf[sel].y=pinch.ty+((a.y+b.y)/2-pinch.my)*k;
+    document.getElementById("zoom").value=z;moved=true;draw();
+  }else if(drag){
+    var dx=(e.clientX-drag.x)*k,dy=(e.clientY-drag.y)*k;
+    if(Math.abs(dx)+Math.abs(dy)>6)moved=true;
+    tf[sel].x=drag.tx+dx;tf[sel].y=drag.ty+dy;draw();
+  }
+});
+function endDrag(e){
+  delete ptrs[e.pointerId];
+  if(Object.keys(ptrs).length>0&&sel>=0)startGesture();else{drag=null;pinch=null;}
+}
+cv.addEventListener("pointerup",endDrag);
+cv.addEventListener("pointercancel",endDrag);
+document.getElementById("zoom").addEventListener("input",function(e){if(sel>=0){tf[sel].z=+e.target.value;draw();}});
+document.getElementById("rep").addEventListener("click",function(){if(sel>=0){cur=sel;pick();}});
+document.getElementById("rem").addEventListener("click",function(){if(sel>=0){imgs[sel]=null;tf[sel]={z:1,x:0,y:0};deselect();say("Photo removed.");}});
+document.getElementById("done").addEventListener("click",deselect);
+document.getElementById("fone").addEventListener("change",function(e){
+  var f=e.target.files[0];if(!f)return;
+  load(f).then(function(im){imgs[cur]=im;tf[cur]={z:1,x:0,y:0};select(cur);say("Photo added to slot "+(cur+1)+".");}).catch(function(){say("That file could not be read as an image.");});
+});
+document.getElementById("many").addEventListener("click",function(){document.getElementById("fmany").value="";document.getElementById("fmany").click();});
+document.getElementById("fmany").addEventListener("change",function(e){
+  var files=Array.prototype.slice.call(e.target.files);if(!files.length)return;
+  var free=[];imgs.forEach(function(v,k){if(!v)free.push(k);});
+  var use=files.slice(0,free.length);
+  Promise.all(use.map(load)).then(function(list){
+    list.forEach(function(im,i){imgs[free[i]]=im;tf[free[i]]={z:1,x:0,y:0};});draw();
+    say(files.length>free.length?"Filled "+use.length+" slots. "+(files.length-free.length)+" extra photos were skipped.":"Added "+use.length+" photos.");
+  }).catch(function(){say("One of the files could not be read.");});
+});
+document.getElementById("clear").addEventListener("click",function(){imgs=new Array(10).fill(null);for(var q=0;q<10;q++)tf[q]={z:1,x:0,y:0};fb.textContent="";deselect();say("Cleared.");});
+document.getElementById("g1").addEventListener("change",draw);
+document.getElementById("g2").addEventListener("change",draw);
+function jpegBytes(){
+  draw(true);
+  return new Promise(function(res,rej){
+    cv.toBlob(function(b){
+      if(!b){rej(new Error("render"));return;}
+      b.arrayBuffer().then(function(buf){
+        draw();
+        var u=new Uint8Array(buf);
+        if(u[2]===0xFF&&u[3]===0xE0&&u[6]===0x4A&&u[7]===0x46){u[13]=1;u[14]=1;u[15]=0x2C;u[16]=1;u[17]=0x2C;}
+        res(u);
+      });
+    },"image/jpeg",0.95);
+  });
+}
+function buildPdf(jpg){
+  var enc=new TextEncoder(),parts=[],offs=[],len=0;
+  function push(u){parts.push(u);len+=u.length;}
+  function s(t){push(enc.encode(t));}
+  function obj(n,head,stream){offs[n]=len;s(n+" 0 obj\n"+head+"\n");if(stream){s("stream\n");push(stream);s("\nendstream\n");}s("endobj\n");}
+  var pw=(150/25.4*72).toFixed(3),ph=(100/25.4*72).toFixed(3);
+  s("%PDF-1.4\n");
+  obj(1,"<< /Type /Catalog /Pages 2 0 R >>");
+  obj(2,"<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+  obj(3,"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 "+pw+" "+ph+"] /Contents 5 0 R /Resources << /XObject << /Im0 4 0 R >> >> >>");
+  obj(4,"<< /Type /XObject /Subtype /Image /Width "+W+" /Height "+H+" /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length "+jpg.length+" >>",jpg);
+  var c=enc.encode("q "+pw+" 0 0 "+ph+" 0 0 cm /Im0 Do Q");
+  obj(5,"<< /Length "+c.length+" >>",c);
+  var xo=len;s("xref\n0 6\n0000000000 65535 f \n");
+  for(var n=1;n<=5;n++)s(String(offs[n]).padStart(10,"0")+" 00000 n \n");
+  s("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n"+xo+"\n%%EOF\n");
+  return new Blob(parts,{type:"application/pdf"});
+}
+function isMobile(){return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);}
+function download(name,blob,isJpg){
+  var url=URL.createObjectURL(blob),a=document.createElement("a");
+  a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();
+  say("Saved "+name+" to your downloads.");
+  if(isJpg){var im=document.createElement("img");im.src=url;im.alt="Finished template";fb.appendChild(im);
+    var p=document.createElement("p");p.className="note";p.textContent="If nothing downloaded, press and hold the image to save it.";fb.appendChild(p);}
+}
+function save(name,blob,isJpg){
+  fb.textContent="";
+  var file=null;try{file=new File([blob],name,{type:blob.type});}catch(e){}
+  if(file&&isMobile()&&navigator.canShare&&navigator.canShare({files:[file]})){
+    return navigator.share({files:[file],title:name}).then(function(){
+      say(isJpg?"Choose Save Image to put it in Photos.":"Choose Save to Files.");
+    }).catch(function(e){
+      if(e&&e.name==="AbortError"){say("Not saved.");}else{download(name,blob,isJpg);}
+    });
+  }
+  download(name,blob,isJpg);
+  return Promise.resolve();
+}
+document.getElementById("sj").addEventListener("click",function(){
+  say("Preparing JPEG…");
+  jpegBytes().then(function(u){return save("photo-template-15x10.jpg",new Blob([u],{type:"image/jpeg"}),true);}).catch(function(){say("Could not create the JPEG.");});
+});
+document.getElementById("sp").addEventListener("click",function(){
+  say("Preparing PDF…");
+  jpegBytes().then(function(u){return save("photo-template-15x10.pdf",buildPdf(u),false);}).catch(function(){say("Could not create the PDF.");});
+});
+draw();
+if("serviceWorker" in navigator&&/^https?:$/.test(location.protocol)){navigator.serviceWorker.register("sw.js").catch(function(){});}
+})();
+</script>
+</body>
+</html>
